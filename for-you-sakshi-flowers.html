@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>For you Sakshi</title>
+<style>
+  :root { --bg:#07040a; --text:#ffe9ec; --glow:#ff3b54; }
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { height:100%; background:var(--bg); overflow:hidden; }
+  body { font-family:"Snell Roundhand","Segoe Script","Brush Script MT",cursive; }
+
+  /* STEP 1: the greeting above the flowers */
+  h1 {
+    position:absolute; top:6vh; left:0; right:0; text-align:center;
+    font-weight:400; font-size:clamp(2.2rem, 9vw, 4.5rem);
+    color:var(--text); letter-spacing:.02em;
+    text-shadow:0 0 18px var(--glow), 0 0 42px rgba(255,59,84,.45);
+    opacity:0; transform:translateY(-8px);
+    animation:in 1.8s ease .8s forwards;
+    z-index:2; pointer-events:none;
+  }
+  @keyframes in { to { opacity:1; transform:none; } }
+
+  canvas { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+
+  /* STEP 2: flower switcher (like the tabs in the reel) */
+  nav {
+    position:absolute; left:0; right:0; bottom:3.5vh; z-index:3;
+    display:flex; gap:8px; padding:0 14px; overflow-x:auto; scrollbar-width:none;
+    font-family:system-ui, sans-serif;
+  }
+  nav::-webkit-scrollbar { display:none; }
+  nav button {
+    flex:0 0 auto; border:1px solid rgba(255,255,255,.18); background:rgba(255,255,255,.04);
+    color:rgba(255,233,236,.7); font:500 13px system-ui, sans-serif;
+    padding:8px 14px; border-radius:999px; cursor:pointer;
+    transition:background .25s, color .25s, border-color .25s;
+  }
+  nav button[aria-pressed="true"] { background:rgba(255,59,84,.22); border-color:var(--glow); color:#fff; }
+  nav button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+  @media (min-width:700px){ nav{justify-content:center} }
+</style>
+</head>
+<body>
+<h1>For you Sakshi ❤️</h1>
+<canvas id="c"></canvas>
+<nav id="tabs" aria-label="Choose a flower"></nav>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H, DPR, S;
+function resize(){
+  DPR = Math.min(devicePixelRatio || 1, 2);
+  W = canvas.width  = innerWidth  * DPR;
+  H = canvas.height = innerHeight * DPR;
+  S = Math.min(W, H * 0.6);
+}
+addEventListener('resize', resize); resize();
+
+const rnd = Math.random, TAU = Math.PI * 2, PI = Math.PI;
+
+/* ---------- STEP 3: helpers that turn maths into dots ----------
+   Every generator returns ONE dot: [x, y, z, hue, sat, light]
+   World space: x right, y DOWN, z toward the viewer.            */
+
+// place a flower-local point (Z = up out of the flower) into the world, tilted toward the viewer
+function place(X, Y, Z, cx, cy, sc, tilt){
+  const c = Math.cos(tilt), s = Math.sin(tilt);
+  return [cx + X*sc, cy + (-Z*c + Y*s)*sc, (Z*s + Y*c)*sc];
+}
+// pick one of several generators, by weight
+function mix(parts){
+  const tot = parts.reduce((a,p)=>a+p[0],0);
+  return () => { let r = rnd()*tot; for (const [w,f] of parts){ if ((r -= w) <= 0) return f(); } return parts[0][1](); };
+}
+const stem = (tx,ty,bx,by,bend=0.05) => () => {
+  const t = rnd();
+  return [tx+(bx-tx)*t + bend*Math.sin(PI*t), ty+(by-ty)*t, (rnd()-.5)*.03, 118, 45, 20+rnd()*12];
+};
+const leaf = (ox,oy,ang,len,wf=0.28) => () => {
+  const u = rnd(), v = rnd()*2-1, w = Math.sin(PI*u)*len*wf;
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  return [ox + ca*u*len - sa*v*w, oy + sa*u*len + ca*v*w + 0.08*len*u*u, (rnd()-.5)*.05,
+          120, 45, 16 + (1-Math.abs(v))*12 + rnd()*8];
+};
+
+/* ---------- STEP 4: one function per flower ---------- */
+
+// ROSE (parametric petal surface)
+function rosePoint(){
+  const th = rnd()*20*PI, r = Math.pow(rnd(), 0.7);
+  const x = 1 - 0.5*Math.pow(1.25*Math.pow(1 - ((3.6*th) % TAU)/PI, 2) - 0.25, 2);
+  const phi = (PI/2)*Math.exp(-th/(8*PI));
+  const y = 1.995653*r*r*Math.pow(1.27689*r - 1, 2)*Math.sin(phi);
+  const rr = x*(r*Math.sin(phi) + y*Math.cos(phi));
+  return { X: rr*Math.sin(th), Y: rr*Math.cos(th), Z: x*(r*Math.cos(phi) - y*Math.sin(phi)), shade:r, depth:th/(20*PI) };
+}
+const roseHead = (cx,cy,sc,tilt,hue=352) => () => {
+  const p = rosePoint(), q = place(p.X,p.Y,p.Z,cx,cy,sc,tilt);
+  return [q[0],q[1],q[2], hue + p.depth*14, 88, 22 + p.shade*30 + rnd()*8];
+};
+
+// LILY: six wide petals that bowl up then curl back, with stamens
+const lilyHead = (cx,cy,sc,tilt) => mix([
+  [0.82, () => {
+    const a = Math.floor(rnd()*6)*TAU/6 + 0.3, u = Math.pow(rnd(),0.8), v = rnd()*2-1;
+    const w = Math.sin(PI*Math.pow(u,0.8))*0.32, rad = u;
+    const X = Math.cos(a)*rad - Math.sin(a)*v*w, Y = Math.sin(a)*rad + Math.cos(a)*v*w;
+    const Z = 0.7*u - 0.55*u*u + 0.12*v*v*(1-u);
+    const q = place(X,Y,Z,cx,cy,sc,tilt);
+    if (u < 0.15) return [...q, 62, 70, 55];                  // green-yellow throat
+    if (u < 0.6 && rnd() < 0.12) return [...q, 322, 90, 42];  // freckles
+    return [...q, 335, 70, 60 + u*28 - (1-Math.abs(v))*6];
+  }],
+  [0.18, () => {
+    const a = Math.floor(rnd()*6)*TAU/6 + 0.6, u = rnd();
+    const q = place(Math.cos(a)*u*0.55, Math.sin(a)*u*0.55, 0.5*Math.sin(u*PI*0.5)+0.05, cx,cy,sc,tilt);
+    return u > 0.9 ? [...q, 28, 95, 55] : [...q, 90, 40, 70];
+  }]
+]);
+
+// SPIDER LILY: thin recurved petals and long arching stamens
+const spiderHead = (cx,cy,sc,tilt) => mix([
+  [0.4, () => {
+    const a = Math.floor(rnd()*6)*TAU/6, u = rnd(), w = 0.045*Math.sin(PI*u), v = rnd()*2-1;
+    const X = Math.cos(a)*u*1.05 - Math.sin(a)*v*w, Y = Math.sin(a)*u*1.05 + Math.cos(a)*v*w;
+    return [...place(X,Y,0.6*u - 0.9*u*u + 0.1,cx,cy,sc,tilt), 355, 90, 42 + u*12];
+  }],
+  [0.5, () => {
+    const a = Math.floor(rnd()*7)*TAU/7 + 0.2, u = rnd();
+    const q = place(Math.cos(a)*u*1.35, Math.sin(a)*u*1.35, 0.9*u - 1.0*u*u + 0.05, cx,cy,sc,tilt);
+    return u > 0.95 ? [...q, 15, 95, 65] : [...q, 350, 85, 50];
+  }],
+  [0.1, () => [...place((rnd()-.5)*.1,(rnd()-.5)*.1,rnd()*.15,cx,cy,sc,tilt), 90, 50, 45]]
+]);
+
+// SUNFLOWER: Fibonacci seed disk + two rings of rays
+const sunHead = (cx,cy,sc,tilt) => mix([
+  [0.55, () => {
+    const k = Math.floor(rnd()*1500), rr = 0.34*Math.sqrt(k/1500), ang = k*2.39996;
+    const q = place(rr*Math.cos(ang), rr*Math.sin(ang), 0.05*(1-rr/0.34)+0.03, cx,cy,sc,tilt);
+    return [...q, 22 + (k%7)*2, 70, 15 + rnd()*15 + rr/0.34*8];
+  }],
+  [0.45, () => {
+    const ring = rnd() < 0.5 ? 0 : 1, n = 21, p = Math.floor(rnd()*n);
+    const a = p*TAU/n + ring*TAU/n/2, u = rnd(), v = rnd()*2-1;
+    const w = 0.1*Math.sin(PI*Math.pow(u,0.7)), rad = 0.34 + u*0.5*(ring ? 0.92 : 1);
+    const X = Math.cos(a)*rad - Math.sin(a)*v*w, Y = Math.sin(a)*rad + Math.cos(a)*v*w;
+    const q = place(X,Y,-0.1*u*u - 0.04*ring,cx,cy,sc,tilt);
+    return [...q, 44 - 4*u, 95, 50 + u*10 - ring*8];
+  }]
+]);
+
+// HYDRANGEA: a dome of tiny four-petal florets
+const FLORETS = [];
+while (FLORETS.length < 170){
+  let x = rnd()*2-1, y = rnd()*2-1, z = rnd()*2-1, m = Math.hypot(x,y,z);
+  if (m > 1 || m < 0.2 || y > 0.45) continue;
+  x/=m; y/=m; z/=m;
+  let t1 = [z, 0, -x], l = Math.hypot(...t1) || 1; t1 = t1.map(v=>v/l);
+  const t2 = [y*t1[2]-z*t1[1], z*t1[0]-x*t1[2], x*t1[1]-y*t1[0]];
+  FLORETS.push({ n:[x,y,z], t1, t2, h: 215 + (x+1)*45 + rnd()*20 });
+}
+const hydrangeaHead = (cx,cy,R) => () => {
+  const f = FLORETS[Math.floor(rnd()*FLORETS.length)], th = rnd()*TAU;
+  const rad = 0.2*Math.pow(Math.abs(Math.cos(2*th)), 0.7)*Math.sqrt(rnd()), c = Math.cos(th)*rad, s = Math.sin(th)*rad;
+  return [cx + R*(f.n[0] + f.t1[0]*c + f.t2[0]*s),
+          cy + R*(f.n[1] + f.t1[1]*c + f.t2[1]*s),
+          R*(f.n[2] + f.t1[2]*c + f.t2[2]*s),
+          f.h + (rnd()-.5)*10, 62, 48 - f.n[1]*12 + rnd()*14];
+};
+
+// LAVENDER: one stalk with buds spiralling up it
+const lavStalk = (bx,by,tx,ty,k) => () => {
+  const sway = t => 0.03*Math.sin(t*3 + k);
+  if (rnd() < 0.2){ const t = rnd(); return [bx+(tx-bx)*t + sway(t), by+(ty-by)*t, (rnd()-.5)*.02, 118, 45, 22+rnd()*10]; }
+  const t = 0.45 + 0.55*rnd(), ang = t*55 + k, rad = 0.05*(1.05 - t*0.5)*(0.4 + rnd()*0.8);
+  return [bx+(tx-bx)*t + sway(t) + Math.cos(ang)*rad, by+(ty-by)*t + (rnd()-.5)*0.02, Math.sin(ang)*rad,
+          262 + rnd()*28, 72, 42 + rnd()*28];
+};
+const lavFan = () => mix([0,1,2,3,4].map(k => [1, lavStalk((k-2)*0.04, 0.95, (k-2)*0.22, -0.65 + Math.abs(k-2)*0.14, k)]));
+
+// build a single-flower plant: head + stem + leaves
+const plant = (head, o={}) => {
+  const { hy = -0.1, bend = 0.05, leaves = true, wf = 0.28, len = 0.3, headW = 0.72 } = o;
+  const parts = [[headW, head], [0.12, stem(0,hy,0.02,0.95,bend)]];
+  if (leaves){ parts.push([0.08, leaf(0.01,0.55,-0.5,len,wf)], [0.08, leaf(0.01,0.72,PI+0.5,len,wf)]); }
+  return mix(parts);
+};
+
+const flowers = [
+  { name:'Rose',       gen: plant(roseHead(0,-0.30,0.50,1.0)) },
+  { name:'Lily',       gen: plant(lilyHead(0,-0.32,0.52,1.0), { wf:0.1, len:0.5 }) },
+  { name:'Spider Lily',gen: plant(spiderHead(0,-0.32,0.42,0.95), { leaves:false, bend:0.08, headW:0.82 }) },
+  { name:'Sunflower',  gen: plant(sunHead(0,-0.30,0.68,0.9), { hy:-0.1, wf:0.45, len:0.42, headW:0.68 }) },
+  { name:'Lavender',   gen: lavFan() },
+  { name:'Hydrangea',  gen: plant(hydrangeaHead(0,-0.25,0.5), { hy:0.1, wf:0.4, len:0.4, headW:0.78 }) },
+  { name:'Bouquet',    gen: mix([
+      [2.2, roseHead(-0.32,-0.10,0.32,1.0)],
+      [2.2, lilyHead(0.32,-0.18,0.34,1.0)],
+      [2.4, sunHead(0.0,-0.48,0.38,0.9)],
+      [2.0, hydrangeaHead(0.05,-0.08,0.32)],
+      [1.4, lavFan()],
+      [0.4, stem(-0.30,-0.0,0,0.95,0.05)], [0.4, stem(0.30,-0.05,0,0.95,-0.05)],
+      [0.4, stem(0,-0.3,0,0.95,0.03)],    [0.4, stem(0.05,0.0,0,0.95,0.02)],
+      [0.3, leaf(0,0.6,-0.7,0.4,0.3)],    [0.3, leaf(0,0.7,PI+0.7,0.4,0.3)]
+  ]) }
+];
+
+/* ---------- STEP 5: a fixed pool of dots that MORPH between flowers ---------- */
+const N = 9500;          // dots in the main flower
+const NB = 1300;         // dots in each small far-away flower
+const NT = N + NB*2;
+const dots = [];
+for (let i = 0; i < NT; i++){
+  const side = i < N ? 0 : (i < N + NB ? -1 : 1);   // 0 = main, -1 = far left, 1 = far right
+  dots.push({
+    side,
+    x:(rnd()-.5)*3, y:(rnd()-.5)*3, z:(rnd()-.5)*3, h:350, s:80, l:50,
+    tx:0, ty:0, tz:0, th:350, ts:80, tl:50,
+    size: (rnd()*1.4 + 0.6) * (side ? 0.75 : 1), a: side ? 0.35 + rnd()*0.35 : 0.5 + rnd()*0.5,
+    tw: rnd()*6.28, sp: 1.8 + rnd()*3, wait: rnd()*1.2, col:''
+  });
+}
+let current = -1, tNow = 0;
+function setFlower(i){
+  current = i;
+  const n = flowers.length;
+  const mainGen = flowers[i].gen;
+  const leftGen = flowers[(i + 2) % n].gen;    // far-left flower: a different type
+  const rightGen = flowers[(i + 4) % n].gen;   // far-right flower: another different type
+  for (const d of dots){
+    let p;
+    if (d.side === 0) p = mainGen();
+    else {
+      const q = (d.side < 0 ? leftGen : rightGen)();
+      // small (0.3x), low on the screen, and pushed far back
+      p = [q[0]*0.3 + d.side*0.82, q[1]*0.3 + 0.62, q[2]*0.3 - 0.7, q[3], q[4], q[5]];
+    }
+    d.tx = p[0]; d.ty = p[1]; d.tz = p[2]; d.th = p[3]; d.ts = p[4]; d.tl = p[5];
+    d.wait = tNow + rnd()*0.6;
+  }
+  [...tabs.children].forEach((b,k)=>b.setAttribute('aria-pressed', k===i));
+}
+
+/* ---------- STEP 6: tabs, auto-cycle, drag to rotate ---------- */
+const tabs = document.getElementById('tabs');
+flowers.forEach((f,i) => {
+  const b = document.createElement('button');
+  b.textContent = f.name; b.type = 'button';
+  b.onclick = () => { clearInterval(auto); setFlower(i); };
+  tabs.appendChild(b);
+});
+let auto = setInterval(() => setFlower((current+1) % flowers.length), 8000);
+
+let dragX = 0, dragging = false, lastX = 0, t0 = performance.now(), last = t0, frame = 0;
+canvas.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; });
+addEventListener('pointerup', () => dragging = false);
+addEventListener('pointermove', e => { if (dragging){ dragX += (e.clientX-lastX)*0.01; lastX = e.clientX; } });
+
+/* ---------- STEP 7: draw loop (shadow pass first, then the flower) ---------- */
+const px = new Float32Array(NT), py = new Float32Array(NT), pf = new Float32Array(NT);
+
+function draw(now){
+  const t = (now - t0)/1000, dt = Math.min((now - last)/1000, 0.05); last = now; tNow = t; frame++;
+
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = 'rgba(7,4,10,0.3)';
+  ctx.fillRect(0, 0, W, H);
+
+  const sway = Math.sin(t*0.45)*0.35 + dragX, cs = Math.cos(sway), sn = Math.sin(sway);
+  // fit the whole plant (world y from -0.75 to 0.97) between the title and the tabs
+  const K0 = Math.min(W*0.46, H*0.39), breathe = 1 + Math.sin(t*1.3)*0.012, K = K0*breathe;
+  const cx = W/2, cy = H*0.21 + 0.75*K0;
+
+  // soft ground shadow
+  const gy = cy + 0.97*K;
+  const g = ctx.createRadialGradient(cx, gy, 0, cx, gy, K*0.5);
+  g.addColorStop(0, 'rgba(255,40,70,0.16)'); g.addColorStop(1, 'rgba(255,40,70,0)');
+  ctx.save(); ctx.translate(0, gy); ctx.scale(1, 0.18); ctx.translate(0, -gy);
+  ctx.fillStyle = g; ctx.fillRect(cx-K*0.6, gy-K*0.6, K*1.2, K*1.2); ctx.restore();
+
+  // move every dot toward its target + project to the screen
+  for (let i = 0; i < NT; i++){
+    const d = dots[i];
+    if (t >= d.wait){
+      const k = 1 - Math.exp(-dt*d.sp);
+      d.x += (d.tx-d.x)*k; d.y += (d.ty-d.y)*k; d.z += (d.tz-d.z)*k;
+      d.h += (d.th-d.h)*k; d.s += (d.ts-d.s)*k; d.l += (d.tl-d.l)*k;
+    }
+    const rx = d.x*cs - d.z*sn, rz = d.x*sn + d.z*cs, f = 1/(1 - rz*0.35);
+    px[i] = cx + rx*K*f; py[i] = cy + d.y*K*f; pf[i] = f;
+    if (((frame + i) & 3) === 0)
+      d.col = `hsla(${d.h|0},${d.s|0}%,${Math.max(8, d.l + Math.sin(t*2 + d.tw)*5)|0}%,${d.a})`;
+  }
+
+  ctx.globalCompositeOperation = 'lighter';
+
+  // SHADOW: a big, faint, ghosted copy drifting behind and to the left
+  ctx.fillStyle = 'rgba(255,50,80,0.05)';
+  const ox = -K*0.07, oy = K*0.04;
+  for (let i = 0; i < N; i += 3){
+    const s = dots[i].size*DPR*pf[i]*3;
+    ctx.fillRect(cx + (px[i]-cx)*1.05 + ox, cy + (py[i]-cy)*1.05 + oy, s, s);
+  }
+
+  // THE FLOWER: crisp dots
+  for (let i = 0; i < NT; i++){
+    const d = dots[i], s = d.size*DPR*pf[i];
+    ctx.fillStyle = d.col; ctx.fillRect(px[i], py[i], s, s);
+  }
+  requestAnimationFrame(draw);
+}
+ctx.fillStyle = '#07040a'; ctx.fillRect(0,0,W,H);
+setFlower(0);
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
